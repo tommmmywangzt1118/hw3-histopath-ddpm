@@ -1,0 +1,6 @@
+torch>=2.1
+torchvision
+pytorch-ignite>=0.4.11
+scipy
+pillow
+matplotlib
