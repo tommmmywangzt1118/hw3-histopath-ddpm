@@ -29,6 +29,17 @@ class Folder(Dataset):
         return transforms.ToTensor()(img.resize((299, 299), Image.BILINEAR))
 
 
+class Paired(Dataset):
+    def __init__(self, a, b):
+        self.a, self.b = a, b
+
+    def __len__(self):
+        return len(self.a)
+
+    def __getitem__(self, i):
+        return self.a[i], self.b[i]
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--real", required=True)
@@ -44,7 +55,7 @@ def main():
     n = min(len(real), len(fake))
     real.files, fake.files = real.files[:n], fake.files[:n]
     print(f"evaluating {n} real vs {n} generated images", flush=True)
-    pairs = torch.utils.data.StackDataset(fake, real)
+    pairs = Paired(fake, real)
     dl = DataLoader(pairs, batch_size=args.batch_size, num_workers=8)
 
     fid = FID(device=device)
@@ -60,7 +71,7 @@ def main():
     is_fake.attach(evaluator, "is")
     is_real.attach(evaluator, "is_real")
     evaluator.run(dl, max_epochs=1)
-    res = {k: float(v) for k, v in evaluator.state.metrics.items()} | {"n": n}
+    res = {**{k: float(v) for k, v in evaluator.state.metrics.items()}, "n": n}
     print(json.dumps(res, indent=2))
     if args.out:
         json.dump(res, open(args.out, "w"), indent=2)

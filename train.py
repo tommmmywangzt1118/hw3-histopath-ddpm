@@ -79,7 +79,7 @@ def main():
     out = Path(args.out)
     if rank == 0:
         (out / "samples").mkdir(parents=True, exist_ok=True)
-        json.dump(vars(args) | {"world_size": world}, open(out / "config.json", "w"), indent=2)
+        json.dump({**vars(args), "world_size": world}, open(out / "config.json", "w"), indent=2)
 
     ds = ImageFolderFlat(args.data, args.img_size)
     sampler = DistributedSampler(ds, shuffle=True) if ddp else None
