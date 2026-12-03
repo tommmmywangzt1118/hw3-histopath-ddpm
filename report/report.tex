@@ -1,0 +1,140 @@
+\documentclass{article}
+\PassOptionsToPackage{numbers,compress}{natbib}
+\usepackage[preprint]{neurips_2024}
+\makeatletter\renewcommand{\@noticestring}{}\makeatother
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{hyperref}
+\usepackage{url}
+\usepackage{booktabs}
+\usepackage{amsmath,amsfonts}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{caption}
+
+% ---- numbers filled in from metrics_*.json ----
+\newcommand{\FIDddpm}{0.060}
+\newcommand{\FIDpoolddpm}{44.6}
+\newcommand{\ISddpm}{2.55}
+\newcommand{\FIDddim}{0.069}
+\newcommand{\FIDpoolddim}{98.6}
+\newcommand{\ISddim}{1.90}
+\newcommand{\ISreal}{2.94}
+\newcommand{\Tddpm}{15.2 min}
+\newcommand{\Tddim}{2.0 min}
+\newcommand{\repo}{\url{https://github.com/tommmmywangzt1118/hw3-histopath-ddpm}}
+
+\title{Homework 3: Denoising Diffusion Models for Histopathology Image Generation}
+
+\author{AUTHOR NAME \\ \texttt{tommmmywangzt@gmail.com}}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+We implement a denoising diffusion probabilistic model (DDPM) from scratch and train it on the
+5{,}179-image Histopathology collection of the Kaggle \texttt{data-final} dataset at $64\times64$ resolution.
+With 1000-step ancestral sampling the model reaches an Inception Score of \ISddpm{} and a FID of \FIDddpm{}
+(PyTorch-Ignite default) / \FIDpoolddpm{} (2048-d pool features).
+Code: \repo.
+\end{abstract}
+
+\section{Method}
+\textbf{Diffusion process.} Following Ho et al.~\cite{ho2020}, the forward process adds Gaussian noise
+$q(x_t\mid x_0)=\mathcal{N}(\sqrt{\bar\alpha_t}\,x_0,(1-\bar\alpha_t)I)$ with a linear schedule
+$\beta_t\in[10^{-4},0.02]$, $T=1000$. A network $\epsilon_\theta(x_t,t)$ is trained with the simplified
+objective $\mathbb{E}_{t,x_0,\epsilon}\|\epsilon-\epsilon_\theta(x_t,t)\|^2$. Samples are drawn either with the
+ancestral sampler using the posterior variance $\tilde\beta_t$ (1000 network evaluations) or with deterministic
+DDIM~\cite{song2021} on 100 evenly spaced steps.
+
+\textbf{Network.} A U-Net with four resolutions ($64\to8$), channel multipliers $(1,2,2,4)\times128$,
+two residual blocks per resolution with GroupNorm, SiLU and dropout, 4-head self-attention at $16\times16$ and in
+the bottleneck, and a sinusoidal time embedding injected into every residual block (68.8M parameters).
+Everything (model, schedule, samplers, training loop) is written in plain PyTorch.
+
+\textbf{Data.} All 5{,}179 RGB $256\times256$ PNG tiles are resized to $64\times64$ and scaled to $[-1,1]$.
+Since H\&E tiles have no canonical orientation, random horizontal and vertical flips are used.
+
+\section{Experimental setup}
+\begin{table}[h]
+\centering
+\small
+\caption{Hyperparameters.}
+\label{tab:hparams}
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{ll@{\hspace{1.5em}}ll}
+\toprule
+Resolution & $64\times64$ & Optimizer & Adam, lr $2\times10^{-4}$, 1k-step warmup \\
+Diffusion steps $T$ & 1000 (linear $\beta$) & Batch size & 512 (64 / GPU $\times$ 8) \\
+Base channels & 128, mult $(1,2,2,4)$ & Training steps & 40{,}000 ($\approx$4{,}000 epochs) \\
+Attention & $16\times16$ + bottleneck & EMA decay & 0.9999 \\
+Dropout & 0.1 & Grad clip / precision & 1.0 / bf16 autocast \\
+\bottomrule
+\end{tabular}
+\end{table}
+Training ran on $8\times$ NVIDIA H20 with DDP for 5.0 hours (2.2 it/s). Evaluation follows the PyTorch-Ignite
+GAN-evaluation tutorial~\cite{ignite}: images are bilinearly resized to $299\times299$ and passed to InceptionV3.
+We compare 5{,}000 generated images with 5{,}000 real images. Note that Ignite's default \texttt{FID()} (as in the
+tutorial) measures the Fréchet distance between the 1000-way \emph{softmax outputs}, which gives values far below
+the conventional scale; we therefore also report FID on the standard 2048-d pool features.
+
+\section{Results}
+\begin{figure}[h]
+\centering
+\begin{tabular}{@{}c@{\hspace{6pt}}c@{}}
+\includegraphics[height=3.4cm]{fig/real_grid.jpg} &
+\includegraphics[height=3.4cm]{fig/gen_grid.jpg} \\
+\small (a) Real (random, downsampled to $64\times64$) & \small (b) Generated (DDPM, 1000 steps, uncurated)
+\end{tabular}
+\caption{Real tiles and generated samples.}
+\label{fig:samples}
+\end{figure}
+
+\begin{figure}[h]
+\centering
+\begin{minipage}{0.4\linewidth}
+\centering
+\includegraphics[width=\linewidth]{fig/evolution.jpg}
+\end{minipage}\hfill
+\begin{minipage}{0.57\linewidth}
+\centering
+\small
+\captionof{table}{Sample quality (5{,}000 generated vs.\ 5{,}000 real images, EMA weights, 8$\times$H20).
+IS of real images: \ISreal.}
+\label{tab:metrics}
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{lcccc}
+\toprule
+Sampler & NFE / time & IS$\uparrow$ & FID$_\text{ignite}$$\downarrow$ & FID$_\text{2048}$$\downarrow$ \\
+\midrule
+DDPM & 1000 / \Tddpm & \ISddpm & \FIDddpm & \FIDpoolddpm \\
+DDIM & 100 / \Tddim & \ISddim & \FIDddim & \FIDpoolddim \\
+\bottomrule
+\end{tabular}
+\vspace{4pt}
+\includegraphics[width=0.92\linewidth]{fig/loss.pdf}
+\captionof{figure}{Left: EMA samples during training (rows: steps 5k, 10k, \dots, 40k; DDIM 100 steps,
+independent noise per row). Right: training loss (MSE of $\epsilon$-prediction, mean per 100 steps, log scale).}
+\label{fig:evolution}\label{fig:loss}
+\end{minipage}
+\end{figure}
+
+\textbf{Discussion.} The loss drops from 0.58 to 0.033 during the 1k-step warmup and then decreases slowly
+to 0.023 at 40k steps without instability (Fig.~\ref{fig:evolution}, right). Visual quality keeps improving long after the loss
+flattens (Fig.~\ref{fig:evolution}, left): early EMA samples are blurry or over-saturated, while the final samples show
+plausible nuclei, stroma and lumina with realistic H\&E colors (Fig.~\ref{fig:samples}). Full 1000-step ancestral
+sampling clearly beats 100-step DDIM (FID 44.6 vs.\ 98.6); DDIM samples are visibly more saturated and higher in
+contrast. The IS of real tiles is only 2.94, because ImageNet classes do not describe histology, so IS is of limited
+use here, and the generated 2.55 should be read relative to that ceiling. Ignite's default softmax-based FID shows the
+same ranking but on a compressed scale. Limitations: training at $64\times64$ discards fine nuclear detail; generated
+samples over-represent dense small-nucleus tissue; and after $\sim$4{,}000 epochs on 5k images some memorization is
+possible, which we did not test with a nearest-neighbor search.
+
+\begin{thebibliography}{9}\small
+\bibitem{ho2020} J.~Ho, A.~Jain, P.~Abbeel. Denoising diffusion probabilistic models. \emph{NeurIPS}, 2020.
+\bibitem{song2021} J.~Song, C.~Meng, S.~Ermon. Denoising diffusion implicit models. \emph{ICLR}, 2021.
+\bibitem{ignite} PyTorch-Ignite. GAN evaluation with FID and IS.
+\url{https://pytorch-ignite.ai/blog/gan-evaluation-with-fid-and-is/}
+\end{thebibliography}
+
+\end{document}
