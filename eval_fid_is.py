@@ -1,15 +1,24 @@
 """FID and Inception Score with PyTorch-Ignite, following
-https://pytorch-ignite.ai/blog/gan-evaluation-with-fid-and-is/ (images bilinearly resized to 299x299, values in [0, 1])."""
+https://pytorch-ignite.ai/blog/gan-evaluation-with-fid-and-is/ (images bilinearly resized to 299x299, values in [0, 1]).
+
+Note: ignite's default ``FID()`` (as used in the blog) compares the 1000-way softmax outputs of InceptionV3,
+so its values are much smaller than the usual FID. We also report ``fid_pool2048``, computed on the
+2048-d pool features, which is on the conventional scale."""
 import argparse
 import json
+import os
 from pathlib import Path
 
 import torch
 from ignite.engine import Engine
 from ignite.metrics import FID, InceptionScore
+from ignite.metrics.gan.utils import InceptionModel
 from PIL import Image
 from torch.utils.data import DataLoader, Dataset
 from torchvision import transforms
+
+if os.environ.get("DISABLE_CUDNN"):
+    torch.backends.cudnn.enabled = False
 
 IMG_EXTS = {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp"}
 
@@ -59,6 +68,8 @@ def main():
     dl = DataLoader(pairs, batch_size=args.batch_size, num_workers=8)
 
     fid = FID(device=device)
+    fid2048 = FID(num_features=2048, feature_extractor=InceptionModel(return_features=True, device=device),
+                  device=device)
     is_fake = InceptionScore(device=device, output_transform=lambda x: x[0])
     is_real = InceptionScore(device=device, output_transform=lambda x: x[1])
 
@@ -68,6 +79,7 @@ def main():
 
     evaluator = Engine(step)
     fid.attach(evaluator, "fid")
+    fid2048.attach(evaluator, "fid_pool2048")
     is_fake.attach(evaluator, "is")
     is_real.attach(evaluator, "is_real")
     evaluator.run(dl, max_epochs=1)

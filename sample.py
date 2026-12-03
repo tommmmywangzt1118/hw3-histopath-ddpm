@@ -10,6 +10,9 @@ from torchvision.utils import save_image
 from ddpm.diffusion import GaussianDiffusion
 from ddpm.model import UNet
 
+if os.environ.get("DISABLE_CUDNN"):  # cuDNN on our H20 image is broken (missing libcublas.so.11)
+    torch.backends.cudnn.enabled = False
+
 
 def main():
     ap = argparse.ArgumentParser()
